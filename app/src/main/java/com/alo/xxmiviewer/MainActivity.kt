@@ -64,6 +64,10 @@ class MainActivity : Activity() {
     private var model: CpuModel? = null
     private val texCfg = HashMap<Int, TexCfg>()
     private var texDialog: Dialog? = null
+    private val editor = Editor()
+    private lateinit var selLabel: TextView
+    private var stepScale = 1f
+    private var pendingSave: ByteArray? = null
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -113,6 +117,8 @@ class MainActivity : Activity() {
         col.addView(text("alomccv", 18f, cFg, bold = true))
         col.addView(status)
         col.addView(button("Abrir archivo") { pickZip() }.apply { lp(top = 10) })
+
+        buildEditPanel(col)
 
         col.addView(varsHeader.apply { lp(top = 18) })
         col.addView(varsBox)
@@ -243,6 +249,15 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1 && resultCode == RESULT_OK) data?.data?.let { loadZip(it) }
+        if (requestCode == 2 && resultCode == RESULT_OK) data?.data?.let { u ->
+            try {
+                contentResolver.openOutputStream(u, "wt")!!.use { it.write(pendingSave!!) }
+                setStatus("Guardado.")
+            } catch (e: Exception) {
+                setStatus("No se pudo guardar: ${e.message}", true)
+            }
+            pendingSave = null
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -351,6 +366,10 @@ class MainActivity : Activity() {
         texDialog?.dismiss()
         model = cpu
         texCfg.clear()
+        editor.clear()
+        renderer.offsets = emptyMap()
+        renderer.selected = null
+        selLabel.text = "Ninguna parte elegida"
         renderer.texCfg = HashMap()
         vars.clear()
         vars.putAll(cpu.ini.defs)
@@ -369,6 +388,83 @@ class MainActivity : Activity() {
         for (s in cpu.sections) for (d in s.draws) { draws++; tris += d.count / 3 }
         setStatus("$draws partes · %,d triángulos".format(tris))
         glView.requestRender()
+    }
+
+    // ---------------------------------------------------------------- Edicion
+
+    private fun row(vararg items: Pair<String, () -> Unit>) = LinearLayout(this).apply {
+        items.forEachIndexed { i, (label, action) ->
+            addView(smallButton(label) { action() }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) leftMargin = dp(4) })
+        }
+    }
+
+    private fun buildEditPanel(col: LinearLayout) {
+        col.addView(header("Editar").apply { lp(top = 18) })
+        selLabel = text("Ninguna parte elegida", 13f, cMuted)
+        col.addView(selLabel)
+        col.addView(button("Elegir parte…") { pickPart() }.apply { lp(top = 6) })
+        col.addView(row("Alejar" to { move(0, 0, -1) }, "↑" to { move(0, 1, 0) }, "Acercar" to { move(0, 0, 1) }).apply { lp(top = 8) })
+        col.addView(row("←" to { move(-1, 0, 0) }, "↓" to { move(0, -1, 0) }, "→" to { move(1, 0, 0) }).apply { lp(top = 4) })
+        col.addView(row("Paso fino" to { stepScale = 0.25f; note.text = "Paso fino" }, "Normal" to { stepScale = 1f; note.text = "Paso normal" },
+            "Grande" to { stepScale = 4f; note.text = "Paso grande" }).apply { lp(top = 4) })
+        col.addView(row("Deshacer" to { editor.undo(); showEdits() }, "Rehacer" to { editor.redo(); showEdits() }).apply { lp(top = 8) })
+        col.addView(row("Guardar Minecraft" to { save(true) }, "Guardar OBJ" to { save(false) }).apply { lp(top = 4) })
+    }
+
+    private fun pickPart() {
+        val cpu = model ?: return
+        val draws = cpu.sections.flatMap { it.draws }.filter { it.id !in hidden && Ini.evalConds(it.conds, vars) }
+        AlertDialog.Builder(this).setTitle("¿Qué parte?")
+            .setItems(draws.map { it.name }.toTypedArray()) { _, i ->
+                renderer.selected = draws[i].id
+                selLabel.text = "Parte: ${draws[i].name}"
+                glView.requestRender()
+            }.show()
+    }
+
+    /** [x] derecha, [y] arriba, [z] hacia la camara; se ajusta al eje mas cercano de la vista. */
+    private fun move(x: Int, y: Int, z: Int) {
+        val cpu = model ?: return
+        val id = renderer.selected ?: run { note.text = "Primero elige una parte."; return }
+        val c = kotlin.math.cos(renderer.yaw); val s = kotlin.math.sin(renderer.yaw)
+        val front = kotlin.math.abs(c) >= kotlin.math.abs(s)
+        val sc = if (c >= 0) 1f else -1f
+        val ss = if (s >= 0) 1f else -1f
+        val step = (if (cpu.bedrock != null) 1f else renderer.radius / 100f) * stepScale
+        val dx = if (front) x * sc else z * ss
+        val dz = if (front) z * sc else -x * ss
+        editor.move(id, dx * step, y * step, dz * step)
+        showEdits()
+    }
+
+    private fun showEdits() {
+        renderer.offsets = editor.offsets
+        glView.requestRender()
+    }
+
+    private fun save(minecraft: Boolean) {
+        val cpu = model ?: return
+        if (minecraft && cpu.bedrock == null) {
+            note.text = "Guardar Minecraft solo sirve para modelos Bedrock; la conversión llega en una fase posterior."
+            return
+        }
+        val hid = HashSet(hidden)
+        val v = HashMap(vars)
+        Thread {
+            try {
+                val bytes = if (minecraft) editor.geoJson(cpu) else editor.obj(cpu, hid, v)
+                ui.post {
+                    pendingSave = bytes
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_TITLE, if (minecraft) "modelo.geo.json" else "modelo.obj")
+                    }, 2)
+                }
+            } catch (e: Throwable) {
+                setStatus("No se pudo guardar: ${e.message}", true)
+            }
+        }.start()
     }
 
     private fun setVarsVisible(v: Boolean) {

@@ -223,6 +223,6 @@ object BedrockLoader {
         }
         if (sections.isEmpty()) throw IllegalStateException("Esta geometría no tiene cubos ni mallas.")
         val ini = IniModel("", emptyMap(), emptyMap(), emptyList(), LinkedHashMap())
-        return CpuModel(ar, ini, verts, sections, mn, mx)
+        return CpuModel(ar, ini, verts, sections, mn, mx).also { it.bedrock = path to id }
     }
 }

@@ -27,7 +27,9 @@ class CpuModel(
     val sections: List<CpuSection>,
     val min: FloatArray,
     val max: FloatArray,
-)
+) {
+    var bedrock: Pair<String, String>? = null   // archivo y geometria, solo modelos de Minecraft
+}
 
 object ModelLoader {
     fun build(ar: Archive, ini: IniModel, progress: (String) -> Unit): CpuModel {
