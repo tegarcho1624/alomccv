@@ -86,6 +86,12 @@ class ModelRenderer(
         if (prog != 0) upload()
     }
 
+    /** Vuelve a cargar una textura editada. */
+    fun reloadTexture(path: String) {
+        textures.remove(path)?.let { if (it.id != 0) GLES30.glDeleteTextures(1, intArrayOf(it.id), 0) }
+        redraw()
+    }
+
     fun resetCam() {
         val m = cpuModel ?: return
         tx = (m.min[0] + m.max[0]) / 2

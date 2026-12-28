@@ -422,6 +422,7 @@ class MainActivity : Activity() {
         col.addView(selLabel)
         col.addView(button("Elegir parte…") { pickPart() }.apply { lp(top = 6) })
         col.addView(button("Añadir otro modelo…") { pickZip(true) }.apply { lp(top = 6) })
+        col.addView(button("Editar textura de la parte…") { editTexture() }.apply { lp(top = 6) })
         col.addView(button("Parte del cuerpo…") { pickBody() }.apply { lp(top = 6) })
         col.addView(row("Alejar" to { move(0, 0, -1) }, "↑" to { move(0, 1, 0) }, "Acercar" to { move(0, 0, 1) }).apply { lp(top = 8) })
         col.addView(row("←" to { move(-1, 0, 0) }, "↓" to { move(0, -1, 0) }, "→" to { move(1, 0, 0) }).apply { lp(top = 4) })
@@ -441,6 +442,39 @@ class MainActivity : Activity() {
                 selLabel.text = "Parte: ${draws[i].name}"
                 glView.requestRender()
             }.show()
+    }
+
+    private fun editTexture() {
+        val cpu = model ?: return
+        val id = renderer.selected ?: run { note.text = "Primero elige una parte."; return }
+        val si = cpu.sections.indexOfFirst { s -> s.draws.any { it.id == id } }
+        if (si < 0) return
+        val path = texCfg[si]?.path ?: cpu.sections[si].fixedTex
+        if (path == null) {
+            note.text = "Elige primero la imagen de esta parte en Texturas…"
+            return
+        }
+        try {
+            TexEditor(this, cpu.archive.read(path), { label, action -> smallButton(label) { action() } },
+                onApply = { bytes ->
+                    cpu.archive.addVirtual(path, bytes)
+                    glView.queueEvent { renderer.reloadTexture(path); glView.requestRender() }
+                    note.text = "Textura aplicada. Usa Guardar PNG para conservarla."
+                },
+                onSave = { bytes -> createFile(bytes, path.substringAfterLast('/').substringBeforeLast('.') + ".png") },
+            ).show()
+        } catch (e: Throwable) {
+            note.text = "No se pudo editar: ${e.message}"
+        }
+    }
+
+    private fun createFile(bytes: ByteArray, name: String) {
+        pendingSave = bytes
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, name)
+        }, 2)
     }
 
     private fun pickBody() {
@@ -503,12 +537,7 @@ class MainActivity : Activity() {
             try {
                 val bytes = if (mixed) Mixer.export(cpu, editor, hid, cfgs) else if (minecraft) editor.geoJson(cpu) else editor.obj(cpu, hid, v)
                 ui.post {
-                    pendingSave = bytes
-                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "application/octet-stream"
-                        putExtra(Intent.EXTRA_TITLE, if (mixed) "alomccv_modelo.zip" else if (minecraft) "modelo.geo.json" else "modelo.obj")
-                    }, 2)
+                    createFile(bytes, if (mixed) "alomccv_modelo.zip" else if (minecraft) "modelo.geo.json" else "modelo.obj")
                 }
             } catch (e: Throwable) {
                 setStatus("No se pudo guardar: ${e.message}", true)
