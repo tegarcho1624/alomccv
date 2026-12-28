@@ -69,6 +69,7 @@ class ModelRenderer(
     private var uFlip = 0
     private var uOff = 0
     private var uSel = 0
+    private var uScale = 0
     private var width = 1
     private var height = 1
     private var lastTris = -1
@@ -137,6 +138,7 @@ class ModelRenderer(
         uFlip = GLES30.glGetUniformLocation(prog, "uFlip")
         uOff = GLES30.glGetUniformLocation(prog, "uOff")
         uSel = GLES30.glGetUniformLocation(prog, "uSel")
+        uScale = GLES30.glGetUniformLocation(prog, "uScale")
         val ext = GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: ""
         aniso = ext.contains("GL_EXT_texture_filter_anisotropic")
         // El contexto pudo perderse (pausa/reanudar): se vuelve a subir el modelo
@@ -192,6 +194,7 @@ class ModelRenderer(
                 GLES30.glUniform3f(uTint, c[0], c[1], c[2])
                 val o = offsets[d.id]
                 GLES30.glUniform3f(uOff, o?.get(0) ?: 0f, o?.get(1) ?: 0f, o?.get(2) ?: 0f)
+                GLES30.glUniform1f(uScale, o?.get(3) ?: 1f)
                 GLES30.glUniform1i(uSel, if (d.id == selected) 1 else 0)
                 GLES30.glDrawElements(GLES30.GL_TRIANGLES, d.count, GLES30.GL_UNSIGNED_INT, d.start * 4)
                 tris += d.count / 3
@@ -363,12 +366,13 @@ layout(location=2) in vec2 aUv;
 uniform mat4 uMVP;
 uniform mat4 uView;
 uniform vec3 uOff;
+uniform float uScale;
 out vec3 vN;
 out vec2 vUv;
 void main() {
   vN = mat3(uView) * aNrm;
   vUv = aUv;
-  gl_Position = uMVP * vec4(aPos + uOff, 1.0);
+  gl_Position = uMVP * vec4(aPos * uScale + uOff, 1.0);
 }
 """
         private const val FS = """#version 300 es

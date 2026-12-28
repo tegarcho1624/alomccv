@@ -26,7 +26,7 @@ object BedrockLoader {
     }
 
     /** Gira [p] (coordenadas del archivo) alrededor de [piv]: primero X, luego Y, luego Z. */
-    private fun rotate(p: FloatArray, rot: FloatArray, piv: FloatArray) {
+    fun rotate(p: FloatArray, rot: FloatArray, piv: FloatArray) {
         var x = p[0] - piv[0]; var y = p[1] - piv[1]; var z = p[2] - piv[2]
         val ax = Math.toRadians(-rot[0].toDouble()); val ay = Math.toRadians(rot[1].toDouble()); val az = Math.toRadians(-rot[2].toDouble())
         var c = cos(ax).toFloat(); var s = sin(ax).toFloat()
@@ -96,7 +96,7 @@ object BedrockLoader {
     )
 
     /** Rectangulo u, v, ancho, alto de una cara; null = la cara no se dibuja. */
-    private fun rect(cube: JSONObject, face: String, size: FloatArray, mirror: Boolean): FloatArray? {
+    fun rect(cube: JSONObject, face: String, size: FloatArray, mirror: Boolean): FloatArray? {
         val per = cube.optJSONObject("uv")
         if (per != null) {
             val f = per.optJSONObject(face) ?: return null

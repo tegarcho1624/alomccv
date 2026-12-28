@@ -384,6 +384,14 @@ class MainActivity : Activity() {
         vars.putAll(cpu.ini.defs)
         for ((k, vd) in cpu.ini.vars) if (!vars.containsKey(k)) vars[k] = vd.values[0].toDouble()
         if (base == null) hidden.clear()
+        if (base != null) {
+            // el modelo anadido toma la altura del primero, con los pies al mismo nivel
+            val h = loaded.max[1] - loaded.min[1]
+            val k = if (h > 0f) (base.max[1] - base.min[1]) / h else 1f
+            fun mid(m: CpuModel, a: Int) = (m.min[a] + m.max[a]) / 2
+            editor.fit(cpu.sections.drop(base.sections.size).flatMap { s -> s.draws.map { it.id } },
+                floatArrayOf(mid(base, 0) - k * mid(loaded, 0), base.min[1] - k * loaded.min[1], mid(base, 2) - k * mid(loaded, 2), k))
+        }
         renderer.offsets = editor.offsets
         renderer.vars = HashMap(vars)
         renderer.hidden = HashSet(hidden)
@@ -417,6 +425,7 @@ class MainActivity : Activity() {
         col.addView(button("Parte del cuerpo…") { pickBody() }.apply { lp(top = 6) })
         col.addView(row("Alejar" to { move(0, 0, -1) }, "↑" to { move(0, 1, 0) }, "Acercar" to { move(0, 0, 1) }).apply { lp(top = 8) })
         col.addView(row("←" to { move(-1, 0, 0) }, "↓" to { move(0, -1, 0) }, "→" to { move(1, 0, 0) }).apply { lp(top = 4) })
+        col.addView(row("Achicar" to { resize(false) }, "Agrandar" to { resize(true) }).apply { lp(top = 4) })
         col.addView(row("Paso fino" to { stepScale = 0.25f; note.text = "Paso fino" }, "Normal" to { stepScale = 1f; note.text = "Paso normal" },
             "Grande" to { stepScale = 4f; note.text = "Paso grande" }).apply { lp(top = 4) })
         col.addView(row("Deshacer" to { editor.undo(); showEdits() }, "Rehacer" to { editor.redo(); showEdits() }).apply { lp(top = 8) })
@@ -455,6 +464,23 @@ class MainActivity : Activity() {
         val dx = if (front) x * sc else z * ss
         val dz = if (front) z * sc else -x * ss
         editor.move(id, dx * step, y * step, dz * step)
+        showEdits()
+    }
+
+    private fun resize(grow: Boolean) {
+        val cpu = model ?: return
+        val id = renderer.selected ?: run { note.text = "Primero elige una parte."; return }
+        val s = cpu.sections.firstOrNull { sec -> sec.draws.any { it.id == id } } ?: return
+        val d = s.draws.first { it.id == id }
+        val data = cpu.verts.getValue(s.vertsKey).data
+        val mn = FloatArray(3) { Float.MAX_VALUE }
+        val mx = FloatArray(3) { -Float.MAX_VALUE }
+        for (t in d.start until d.start + d.count) for (a in 0 until 3) {
+            val value = data[s.indices[t] * 8 + a]
+            mn[a] = minOf(mn[a], value); mx[a] = maxOf(mx[a], value)
+        }
+        val f = 1f + 0.05f * stepScale
+        editor.resize(id, if (grow) f else 1f / f, FloatArray(3) { (mn[it] + mx[it]) / 2 })
         showEdits()
     }
 

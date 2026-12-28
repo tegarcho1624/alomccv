@@ -35,7 +35,7 @@ object Mixer {
         vars.putAll(base.ini.vars)
         val ini = IniModel(base.ini.dir, base.ini.res, add.ini.defs + base.ini.defs, base.ini.sections, vars)
         return CpuModel(base.archive, ini, verts, base.sections + extra,
-            FloatArray(3) { minOf(base.min[it], add.min[it]) }, FloatArray(3) { maxOf(base.max[it], add.max[it]) })
+            base.min, base.max)   // el primer modelo marca el tamano
             .also { it.bedrock = base.bedrock }
     }
 
