@@ -68,6 +68,8 @@ class MainActivity : Activity() {
     private lateinit var selLabel: TextView
     private var stepScale = 1f
     private var pendingSave: ByteArray? = null
+    private var adding = false
+    private var addBase: CpuModel? = null
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -236,7 +238,8 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- Abrir archivos
 
-    private fun pickZip() {
+    private fun pickZip(add: Boolean = false) {
+        adding = add && model != null
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -277,25 +280,29 @@ class MainActivity : Activity() {
 
     private fun loadZip(uri: Uri) {
         val token = ++loadToken
+        val base = if (adding) model else null
+        adding = false
+        addBase = base
         setStatus("Copiando el zip…")
         Thread {
             try {
                 val f = File(cacheDir, "mod_${System.currentTimeMillis()}.zip")
                 val ins = contentResolver.openInputStream(uri) ?: throw IllegalStateException("No se pudo abrir el archivo")
                 ins.use { i -> f.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
-                cacheDir.listFiles()?.filter { (it.name.startsWith("mod_") || it.name.startsWith("nested_")) && it != f }?.forEach { it.delete() }
-                val ar = Archive(f, cacheDir)
+                cacheDir.listFiles()?.filter { (it.name.startsWith("mod_") || it.name.startsWith("nested_")) && it != f }?.takeIf { base == null }?.forEach { it.delete() }
+                val ar = base?.archive ?: Archive(f, cacheDir)
+                val scan = if (base == null) ar.paths.toList() else ar.add(f)
                 // text != null: mod 3DMigoto/XXMI (.ini); text == null: modelo FBX, OBJ, USD, Blender o glTF
                 val cands = ArrayList<Pair<String, String?>>()
-                for (p in ar.paths) {
+                for (p in scan) {
                     if (p.endsWith(".ini", true) && !p.endsWith("desktop.ini", true)) {
                         val t = String(ar.read(p), Charsets.UTF_8)
                         if (t.contains("drawindexed", true)) cands.add(p to t)
                     }
                 }
-                for (p in ar.paths) if (p.endsWith(".fbx", true) || p.endsWith(".obj", true) || p.endsWith(".usdc", true) || p.endsWith(".usd", true) || p.endsWith(".blend", true) || p.endsWith(".gltf", true) || p.endsWith(".glb", true)) cands.add(p to null)
+                for (p in scan) if (p.endsWith(".fbx", true) || p.endsWith(".obj", true) || p.endsWith(".usdc", true) || p.endsWith(".usd", true) || p.endsWith(".blend", true) || p.endsWith(".gltf", true) || p.endsWith(".glb", true)) cands.add(p to null)
                 // modelos de Minecraft Bedrock
-                for (p in ar.paths) {
+                for (p in scan) {
                     val l = p.lowercase()
                     if (l.endsWith(".json") && (l.contains("models/") || l.endsWith(".geo.json")) && BedrockLoader.ids(ar, p).isNotEmpty()) cands.add(p to null)
                 }
@@ -358,23 +365,26 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- Modelo cargado
 
-    private fun applyModel(cpu: CpuModel) {
+    private fun applyModel(loaded: CpuModel) {
+        val base = addBase
+        addBase = null
+        val cpu = if (base != null) Mixer.merge(base, loaded) else loaded
         val old = archive
         archive = cpu.archive
         if (old != null && old !== cpu.archive) old.close()
 
         texDialog?.dismiss()
         model = cpu
-        texCfg.clear()
-        editor.clear()
+        if (base == null) { texCfg.clear(); editor.clear() }
         renderer.offsets = emptyMap()
         renderer.selected = null
         selLabel.text = "Ninguna parte elegida"
-        renderer.texCfg = HashMap()
+        renderer.texCfg = HashMap(texCfg)
         vars.clear()
         vars.putAll(cpu.ini.defs)
         for ((k, vd) in cpu.ini.vars) if (!vars.containsKey(k)) vars[k] = vd.values[0].toDouble()
-        hidden.clear()
+        if (base == null) hidden.clear()
+        renderer.offsets = editor.offsets
         renderer.vars = HashMap(vars)
         renderer.hidden = HashSet(hidden)
         note.text = ""
@@ -403,6 +413,8 @@ class MainActivity : Activity() {
         selLabel = text("Ninguna parte elegida", 13f, cMuted)
         col.addView(selLabel)
         col.addView(button("Elegir parte…") { pickPart() }.apply { lp(top = 6) })
+        col.addView(button("Añadir otro modelo…") { pickZip(true) }.apply { lp(top = 6) })
+        col.addView(button("Parte del cuerpo…") { pickBody() }.apply { lp(top = 6) })
         col.addView(row("Alejar" to { move(0, 0, -1) }, "↑" to { move(0, 1, 0) }, "Acercar" to { move(0, 0, 1) }).apply { lp(top = 8) })
         col.addView(row("←" to { move(-1, 0, 0) }, "↓" to { move(0, -1, 0) }, "→" to { move(1, 0, 0) }).apply { lp(top = 4) })
         col.addView(row("Paso fino" to { stepScale = 0.25f; note.text = "Paso fino" }, "Normal" to { stepScale = 1f; note.text = "Paso normal" },
@@ -419,6 +431,15 @@ class MainActivity : Activity() {
                 renderer.selected = draws[i].id
                 selLabel.text = "Parte: ${draws[i].name}"
                 glView.requestRender()
+            }.show()
+    }
+
+    private fun pickBody() {
+        val id = renderer.selected ?: run { note.text = "Primero elige una parte."; return }
+        AlertDialog.Builder(this).setTitle("¿Qué parte del cuerpo es?")
+            .setItems(Mixer.BODY_NAMES) { _, i ->
+                editor.body[id] = Mixer.BODY[i]
+                note.text = "Asignada a: ${Mixer.BODY_NAMES[i]}"
             }.show()
     }
 
@@ -444,21 +465,23 @@ class MainActivity : Activity() {
 
     private fun save(minecraft: Boolean) {
         val cpu = model ?: return
-        if (minecraft && cpu.bedrock == null) {
+        if (minecraft && cpu.bedrock == null && cpu.sections.none { it.bedrock != null }) {
             note.text = "Guardar Minecraft solo sirve para modelos Bedrock; la conversión llega en una fase posterior."
             return
         }
         val hid = HashSet(hidden)
         val v = HashMap(vars)
+        val cfgs = HashMap(texCfg)
+        val mixed = minecraft && (editor.body.isNotEmpty() || cpu.sections.any { it.bedrock != null && it.bedrock != cpu.bedrock })
         Thread {
             try {
-                val bytes = if (minecraft) editor.geoJson(cpu) else editor.obj(cpu, hid, v)
+                val bytes = if (mixed) Mixer.export(cpu, editor, hid, cfgs) else if (minecraft) editor.geoJson(cpu) else editor.obj(cpu, hid, v)
                 ui.post {
                     pendingSave = bytes
                     startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "application/octet-stream"
-                        putExtra(Intent.EXTRA_TITLE, if (minecraft) "modelo.geo.json" else "modelo.obj")
+                        putExtra(Intent.EXTRA_TITLE, if (mixed) "alomccv_modelo.zip" else if (minecraft) "modelo.geo.json" else "modelo.obj")
                     }, 2)
                 }
             } catch (e: Throwable) {
@@ -510,6 +533,7 @@ class MainActivity : Activity() {
                 textSize = 14f
                 isChecked = true
                 buttonTintList = ColorStateList.valueOf(cAccent)
+                isChecked = d.id !in hidden
                 setOnCheckedChangeListener { _, on ->
                     if (on) hidden.remove(d.id) else hidden.add(d.id)
                     renderer.hidden = HashSet(hidden)

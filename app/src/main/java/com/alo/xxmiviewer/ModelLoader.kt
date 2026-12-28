@@ -18,7 +18,10 @@ class CpuSection(
     val cull: Boolean = false,      // true: no se dibujan las caras traseras (cascarones de contorno de Blender)
     val alphaCut: Boolean = false,  // true: se descartan los pixeles transparentes de la textura (glTF MASK/BLEND)
     val pixel: Boolean = false,     // true: textura pixelada sin suavizado (Minecraft)
-)
+) {
+    var ini: IniModel? = null                   // al mezclar: el .ini propio de esta seccion
+    var bedrock: Pair<String, String>? = null   // al mezclar: archivo y geometria de origen
+}
 
 class CpuModel(
     val archive: Archive,

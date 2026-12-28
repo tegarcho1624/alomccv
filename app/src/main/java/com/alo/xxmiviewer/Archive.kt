@@ -22,6 +22,13 @@ class Archive(file: File, private val tmpDir: File) {
         addZip(file, "", 0)
     }
 
+    /** Agrega otro archivo (para mezclar modelos) y devuelve solo sus rutas. */
+    fun add(f: File): List<String> {
+        val start = paths.size
+        addZip(f, "m${zips.size}!/", 0)
+        return paths.subList(start, paths.size).toList()
+    }
+
     private fun addZip(f: File, prefix: String, depth: Int) {
         val zip = ZipFile(f)
         zips.add(zip)

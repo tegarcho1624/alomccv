@@ -262,8 +262,9 @@ class ModelRenderer(
             var r: String? = null
             for (a in sec.diff) if (Ini.evalConds(a.conds, v)) r = a.res
             if (r == null) return null
-            val file = m.ini.res[r]?.props?.get("filename") ?: return null
-            path = m.archive.resolve(m.ini.dir, file) ?: return null
+            val ini = sec.ini ?: m.ini
+            val file = ini.res[r]?.props?.get("filename") ?: return null
+            path = m.archive.resolve(ini.dir, file) ?: return null
         }
         var t = textures[path]
         if (t == null) {

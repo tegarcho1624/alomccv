@@ -13,7 +13,9 @@ class Editor {
     private val undo = ArrayList<Map<String, FloatArray>>()
     private val redo = ArrayList<Map<String, FloatArray>>()
 
-    fun clear() { offsets = emptyMap(); undo.clear(); redo.clear() }
+    val body = HashMap<String, String>()   // parte del cuerpo elegida por id de parte
+
+    fun clear() { offsets = emptyMap(); undo.clear(); redo.clear(); body.clear() }
 
     fun move(id: String, dx: Float, dy: Float, dz: Float) {
         undo.add(offsets); redo.clear()
@@ -37,21 +39,24 @@ class Editor {
         for (s in m.sections) for (d in s.draws) {
             val o = offsets[d.id] ?: continue
             val bone = byName[d.name.lowercase()] ?: continue
-            // el desplazamiento se pasa al espacio del hueso deshaciendo los giros, desde la raiz
-            val chain = generateSequence(bone) { byName[it.optString("parent").lowercase()] }.take(64).toList()
-            val v = floatArrayOf(o[0], o[1], -o[2])
-            for (b in chain.asReversed()) b.optJSONArray("rotation")?.let { unrotate(v, it) }
-            fun shift(a: JSONArray?) {
-                if (a != null) for (k in 0 until 3) a.put(k, Math.round((a.getDouble(k) + v[k]) * 10000.0) / 10000.0)
-            }
-            bone.optJSONArray("cubes")?.let { c ->
-                for (i in 0 until c.length()) c.getJSONObject(i).let { shift(it.optJSONArray("origin")); shift(it.optJSONArray("pivot")) }
-            }
-            bone.optJSONObject("poly_mesh")?.optJSONArray("positions")?.let { p ->
-                for (i in 0 until p.length()) shift(p.getJSONArray(i))
-            }
+            shiftBone(bone, generateSequence(bone) { byName[it.optString("parent").lowercase()] }.take(64).toList(), o)
         }
         return root.toString(2).toByteArray()
+    }
+
+    /** Mueve cubos y mallas de [bone]; el desplazamiento se pasa al espacio del hueso deshaciendo los giros de [chain]. */
+    fun shiftBone(bone: JSONObject, chain: List<JSONObject>, o: FloatArray) {
+        val v = floatArrayOf(o[0], o[1], -o[2])
+        for (b in chain.asReversed()) b.optJSONArray("rotation")?.let { unrotate(v, it) }
+        fun shift(a: JSONArray?) {
+            if (a != null) for (k in 0 until 3) a.put(k, Math.round((a.getDouble(k) + v[k]) * 10000.0) / 10000.0)
+        }
+        bone.optJSONArray("cubes")?.let { c ->
+            for (i in 0 until c.length()) c.getJSONObject(i).let { shift(it.optJSONArray("origin")); shift(it.optJSONArray("pivot")) }
+        }
+        bone.optJSONObject("poly_mesh")?.optJSONArray("positions")?.let { p ->
+            for (i in 0 until p.length()) shift(p.getJSONArray(i))
+        }
     }
 
     private fun unrotate(v: FloatArray, r: JSONArray) {
