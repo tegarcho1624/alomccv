@@ -72,7 +72,7 @@ class MainActivity : Activity() {
     private var stepScale = 1f
     private var pendingSave: ByteArray? = null
     private var adding = false
-    private lateinit var overlay: BodyOverlay
+    private lateinit var bodyOverlay: BodyOverlay
     private var showBody = false
     private var addBase: CpuModel? = null
 
@@ -111,9 +111,9 @@ class MainActivity : Activity() {
         val stage = FrameLayout(this).apply {
             addView(glView, FrameLayout.LayoutParams(-1, -1))
             addView(emptyView, FrameLayout.LayoutParams(-1, -1))
-            overlay = BodyOverlay(this@MainActivity, renderer)
-            renderer.onFrame = { overlay.postInvalidate() }
-            addView(overlay, FrameLayout.LayoutParams(-1, -1))
+            bodyOverlay = BodyOverlay(this@MainActivity, renderer)
+            renderer.onFrame = { bodyOverlay.postInvalidate() }
+            addView(bodyOverlay, FrameLayout.LayoutParams(-1, -1))
             addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START))
         }
 
@@ -506,7 +506,7 @@ class MainActivity : Activity() {
         val cpu = model
         if (!showBody || cpu == null) {
             renderer.bodyColors = emptyMap()
-            overlay.marks = emptyList()
+            bodyOverlay.marks = emptyList()
             glView.requestRender()
             return
         }
@@ -531,7 +531,7 @@ class MainActivity : Activity() {
             }
         }
         renderer.bodyColors = colors
-        overlay.marks = (0 until 6).filter { mx[it][0] >= mn[it][0] }.map { g ->
+        bodyOverlay.marks = (0 until 6).filter { mx[it][0] >= mn[it][0] }.map { g ->
             BodyOverlay.Mark(initials[g] + if (manual[g]) "" else "?", argb[g],
                 (mn[g][0] + mx[g][0]) / 2, (mn[g][1] + mx[g][1]) / 2, (mn[g][2] + mx[g][2]) / 2)
         }
