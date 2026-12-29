@@ -46,8 +46,7 @@ class Editor {
     fun geoJson(m: CpuModel): ByteArray {
         val (path, geoId) = m.bedrock ?: throw IllegalStateException("No es un modelo de Minecraft.")
         val root = JSONObject(String(m.archive.read(path), Charsets.UTF_8).removePrefix("\uFEFF"))
-        val geos = root.getJSONArray("minecraft:geometry")
-        val geo = (0 until geos.length()).map { geos.getJSONObject(it) }
+        val geo = BedrockLoader.geometries(root)
             .first { it.getJSONObject("description").optString("identifier") == geoId }
         val bones = geo.getJSONArray("bones")
         val all = (0 until bones.length()).map { bones.getJSONObject(it) }

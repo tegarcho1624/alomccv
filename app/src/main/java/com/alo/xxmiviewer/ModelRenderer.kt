@@ -37,6 +37,8 @@ class ModelRenderer(
     @Volatile var texCfg: Map<Int, TexCfg> = emptyMap()   // por numero de seccion
     @Volatile var offsets: Map<String, FloatArray> = emptyMap()   // desplazamiento por id de parte
     @Volatile var selected: String? = null
+    @Volatile var bodyColors: Map<String, FloatArray> = emptyMap()   // vista de partes del cuerpo
+    var onFrame: (() -> Unit)? = null
     @Volatile var mode: Int = 0   // 0 textura, 1 normales, 2 gris, 3 partes
 
     // Camara orbital
@@ -196,10 +198,11 @@ class ModelRenderer(
             for (d in gs.section.draws) {
                 val idx = di++
                 if (hid.contains(d.id) || !Ini.evalConds(d.conds, v)) continue
-                val c = hue(idx)
+                val c = bodyColors[d.id] ?: hue(idx)
                 GLES30.glUniform3f(uTint, c[0], c[1], c[2])
                 val o = offsets[d.id]
                 GLES30.glUniform3f(uOff, o?.get(0) ?: 0f, o?.get(1) ?: 0f, o?.get(2) ?: 0f)
+                GLES30.glUniform1i(uMode, if (bodyColors.isEmpty()) mode else 3)
                 GLES30.glUniform1f(uScale, o?.get(3) ?: 1f)
                 GLES30.glUniform1i(uSel, if (d.id == selected) 1 else 0)
                 GLES30.glDrawElements(GLES30.GL_TRIANGLES, d.count, GLES30.GL_UNSIGNED_INT, d.start * 4)
@@ -207,6 +210,7 @@ class ModelRenderer(
             }
         }
         GLES30.glBindVertexArray(0)
+        onFrame?.invoke()
         if (tris != lastTris) { lastTris = tris; onStats(tris) }
     }
 

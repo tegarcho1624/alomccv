@@ -27,7 +27,7 @@ object Mixer {
         base.sections.forEach { tag(it, base) }
         val extra = add.sections.map { s ->
             CpuSection(s.name, n + s.vertsKey, s.indices, s.draws.map { CpuDraw(n + it.id, it.name, it.count, it.start, it.conds) },
-                s.diff, s.fixedTex, s.cull, s.alphaCut, s.pixel).also { tag(s, add); it.ini = s.ini; it.bedrock = s.bedrock }
+                s.diff, s.fixedTex, s.cull, s.alphaCut, s.pixel).also { tag(s, add); it.ini = s.ini; it.bedrock = s.bedrock; it.body = s.body }
         }
         val verts = HashMap(base.verts)
         for ((k, v) in add.verts) verts[n + k] = v
@@ -40,7 +40,7 @@ object Mixer {
     }
 
     /** Parte del cuerpo sugerida segun el nombre del hueso y el de sus padres. */
-    private fun guess(names: List<String>): String {
+    fun guess(names: List<String>): String {
         for (raw in names) {
             val l = raw.lowercase()
             val left = l.contains("left") || l.contains("izq")
@@ -68,8 +68,7 @@ object Mixer {
         for ((si, s) in m.sections.withIndex()) {
             val (path, id) = s.bedrock ?: m.bedrock.takeIf { s.ini == null } ?: continue
             val geos = files.getOrPut(path) {
-                val a = JSONObject(String(m.archive.read(path), Charsets.UTF_8).removePrefix("\uFEFF")).getJSONArray("minecraft:geometry")
-                (0 until a.length()).map { a.getJSONObject(it) }
+                BedrockLoader.geometries(JSONObject(String(m.archive.read(path), Charsets.UTF_8).removePrefix("\uFEFF")))
             }
             val geo = geos.first { it.getJSONObject("description").optString("identifier") == id }
             val bones = geo.getJSONArray("bones").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
@@ -112,7 +111,7 @@ object Mixer {
             .put(bone("head", "body", 0.0, 24.0)).put(bone("rightArm", "body", -5.0, 22.0)).put(bone("leftArm", "body", 5.0, 22.0))
             .put(bone("rightLeg", "root", -1.9, 12.0)).put(bone("leftLeg", "root", 1.9, 12.0))
         for ((n, p) in parts.withIndex()) {
-            var parent = editor.body[p.draw.id] ?: guess(p.chain.map { it.optString("name") })
+            var parent = editor.body[p.draw.id] ?: guess(p.chain.map { it.optString("name") })   // igual que las iniciales en pantalla
             // los giros de los huesos padre se conservan con huesos vacios intermedios
             for ((j, a) in p.chain.drop(1).asReversed().withIndex()) {
                 val r = a.optJSONArray("rotation") ?: continue

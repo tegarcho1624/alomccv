@@ -1,6 +1,9 @@
 package com.alo.xxmiviewer
 
 import android.app.Activity
+import android.provider.OpenableColumns
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -69,6 +72,8 @@ class MainActivity : Activity() {
     private var stepScale = 1f
     private var pendingSave: ByteArray? = null
     private var adding = false
+    private lateinit var overlay: BodyOverlay
+    private var showBody = false
     private var addBase: CpuModel? = null
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -106,6 +111,9 @@ class MainActivity : Activity() {
         val stage = FrameLayout(this).apply {
             addView(glView, FrameLayout.LayoutParams(-1, -1))
             addView(emptyView, FrameLayout.LayoutParams(-1, -1))
+            overlay = BodyOverlay(this@MainActivity, renderer)
+            renderer.onFrame = { overlay.postInvalidate() }
+            addView(overlay, FrameLayout.LayoutParams(-1, -1))
             addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START))
         }
 
@@ -243,7 +251,7 @@ class MainActivity : Activity() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "model/vnd.usdz+zip", "application/octet-stream"))
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "model/vnd.usdz+zip", "application/octet-stream", "application/json", "text/plain"))
         }
         startActivityForResult(i, 1)
     }
@@ -252,6 +260,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 1 && resultCode == RESULT_OK) data?.data?.let { loadZip(it) }
+        if (requestCode == 3 && resultCode == RESULT_OK) data?.data?.let { useImage(it) }
         if (requestCode == 2 && resultCode == RESULT_OK) data?.data?.let { u ->
             try {
                 contentResolver.openOutputStream(u, "wt")!!.use { it.write(pendingSave!!) }
@@ -278,6 +287,17 @@ class MainActivity : Activity() {
         ui.post { status.text = t; status.setTextColor(if (err) cWarn else cMuted) }
     }
 
+    /** Si el archivo no es un zip (p. ej. un .geo.json suelto), lo mete en uno. */
+    private fun wrapLoose(f: File, uri: Uri) {
+        if (f.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }) return
+        var name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment ?: "modelo.geo.json"
+        name = name.substringAfterLast('/')
+        if (name.endsWith(".json", true)) name = "models/$name"
+        val bytes = f.readBytes()
+        ZipOutputStream(f.outputStream()).use { z -> z.putNextEntry(ZipEntry(name)); z.write(bytes); z.closeEntry() }
+    }
+
     private fun loadZip(uri: Uri) {
         val token = ++loadToken
         val base = if (adding) model else null
@@ -289,6 +309,7 @@ class MainActivity : Activity() {
                 val f = File(cacheDir, "mod_${System.currentTimeMillis()}.zip")
                 val ins = contentResolver.openInputStream(uri) ?: throw IllegalStateException("No se pudo abrir el archivo")
                 ins.use { i -> f.outputStream().use { o -> i.copyTo(o, 1 shl 16) } }
+                wrapLoose(f, uri)
                 cacheDir.listFiles()?.filter { (it.name.startsWith("mod_") || it.name.startsWith("nested_")) && it != f }?.takeIf { base == null }?.forEach { it.delete() }
                 val ar = base?.archive ?: Archive(f, cacheDir)
                 val scan = if (base == null) ar.paths.toList() else ar.add(f)
@@ -400,6 +421,7 @@ class MainActivity : Activity() {
 
         buildVars(cpu)
         buildParts(cpu)
+        refreshBody()
         emptyView.visibility = View.GONE
         var draws = 0
         var tris = 0
@@ -423,6 +445,8 @@ class MainActivity : Activity() {
         col.addView(button("Elegir parte…") { pickPart() }.apply { lp(top = 6) })
         col.addView(button("Añadir otro modelo…") { pickZip(true) }.apply { lp(top = 6) })
         col.addView(button("Editar textura de la parte…") { editTexture() }.apply { lp(top = 6) })
+        col.addView(button("Ver partes del cuerpo (sí/no)") { showBody = !showBody; refreshBody(); if (showBody) note.text = "C cabeza, T torso, BD/BI brazos, PD/PI piernas. ? = adivinada." }.apply { lp(top = 6) })
+        col.addView(button("Cargar imagen de textura…") { pickImage() }.apply { lp(top = 6) })
         col.addView(button("Parte del cuerpo…") { pickBody() }.apply { lp(top = 6) })
         col.addView(row("Alejar" to { move(0, 0, -1) }, "↑" to { move(0, 1, 0) }, "Acercar" to { move(0, 0, 1) }).apply { lp(top = 8) })
         col.addView(row("←" to { move(-1, 0, 0) }, "↓" to { move(0, -1, 0) }, "→" to { move(1, 0, 0) }).apply { lp(top = 4) })
@@ -477,12 +501,83 @@ class MainActivity : Activity() {
         }, 2)
     }
 
+    /** Colorea cada parte segun su zona del cuerpo y pone las iniciales en el centro de cada zona. */
+    private fun refreshBody() {
+        val cpu = model
+        if (!showBody || cpu == null) {
+            renderer.bodyColors = emptyMap()
+            overlay.marks = emptyList()
+            glView.requestRender()
+            return
+        }
+        val initials = arrayOf("C", "T", "BD", "BI", "PD", "PI")
+        val argb = intArrayOf(0xFFE2B455.toInt(), 0xFF4CAF50.toInt(), 0xFF5B9BEF.toInt(), 0xFFB77BE0.toInt(), 0xFFF0706A.toInt(), 0xFF4DD0C8.toInt())
+        val mn = Array(6) { FloatArray(3) { Float.MAX_VALUE } }
+        val mx = Array(6) { FloatArray(3) { -Float.MAX_VALUE } }
+        val manual = BooleanArray(6)
+        val colors = HashMap<String, FloatArray>()
+        for (s in cpu.sections) for (d in s.draws) {
+            if (d.id in hidden || !Ini.evalConds(d.conds, vars)) continue
+            val chosen = editor.body[d.id]
+            val g = Mixer.BODY.indexOf(chosen ?: s.body ?: Mixer.guess(listOf(d.name))).coerceAtLeast(0)
+            if (chosen != null) manual[g] = true
+            colors[d.id] = floatArrayOf(Color.red(argb[g]) / 255f, Color.green(argb[g]) / 255f, Color.blue(argb[g]) / 255f)
+            val data = cpu.verts.getValue(s.vertsKey).data
+            val o = editor.offsets[d.id]
+            for (t in d.start until d.start + d.count) for (a in 0 until 3) {
+                val p = data[s.indices[t] * 8 + a]
+                val value = if (o == null) p else p * o[3] + o[a]
+                mn[g][a] = minOf(mn[g][a], value); mx[g][a] = maxOf(mx[g][a], value)
+            }
+        }
+        renderer.bodyColors = colors
+        overlay.marks = (0 until 6).filter { mx[it][0] >= mn[it][0] }.map { g ->
+            BodyOverlay.Mark(initials[g] + if (manual[g]) "" else "?", argb[g],
+                (mn[g][0] + mx[g][0]) / 2, (mn[g][1] + mx[g][1]) / 2, (mn[g][2] + mx[g][2]) / 2)
+        }
+        glView.requestRender()
+    }
+
+    private fun pickImage() {
+        if (renderer.selected == null) { note.text = "Primero elige la parte que usará la imagen."; return }
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }, 3)
+    }
+
+    /** La imagen elegida se aplica a la parte y a las que compartian su textura. */
+    private fun useImage(uri: Uri) {
+        val cpu = model ?: return
+        val id = renderer.selected ?: return
+        val si = cpu.sections.indexOfFirst { s -> s.draws.any { it.id == id } }
+        if (si < 0) return
+        try {
+            val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            val path = "importadas/${System.currentTimeMillis()}.png"
+            cpu.archive.addVirtual(path, bytes)
+            val old = cpu.sections[si].fixedTex
+            val src = cpu.sections[si].bedrock
+            cpu.sections.forEachIndexed { i, s ->
+                if (i == si || (s.fixedTex == old && s.bedrock == src)) {
+                    val c = texCfg[i]
+                    texCfg[i] = TexCfg(path, false, c?.bright ?: 1f, c?.flipV ?: false, c?.cut, c?.cull)
+                }
+            }
+            renderer.texCfg = HashMap(texCfg)
+            glView.requestRender()
+        } catch (e: Exception) {
+            note.text = "No se pudo cargar la imagen: ${e.message}"
+        }
+    }
+
     private fun pickBody() {
         val id = renderer.selected ?: run { note.text = "Primero elige una parte."; return }
         AlertDialog.Builder(this).setTitle("¿Qué parte del cuerpo es?")
             .setItems(Mixer.BODY_NAMES) { _, i ->
                 editor.body[id] = Mixer.BODY[i]
                 note.text = "Asignada a: ${Mixer.BODY_NAMES[i]}"
+                refreshBody()
             }.show()
     }
 
@@ -520,7 +615,7 @@ class MainActivity : Activity() {
 
     private fun showEdits() {
         renderer.offsets = editor.offsets
-        glView.requestRender()
+        refreshBody()
     }
 
     private fun save(minecraft: Boolean) {
@@ -592,7 +687,7 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, on ->
                     if (on) hidden.remove(d.id) else hidden.add(d.id)
                     renderer.hidden = HashSet(hidden)
-                    glView.requestRender()
+                    refreshBody()
                 }
             }
             partsBox.addView(cb)

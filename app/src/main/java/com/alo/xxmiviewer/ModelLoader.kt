@@ -19,6 +19,7 @@ class CpuSection(
     val alphaCut: Boolean = false,  // true: se descartan los pixeles transparentes de la textura (glTF MASK/BLEND)
     val pixel: Boolean = false,     // true: textura pixelada sin suavizado (Minecraft)
 ) {
+    var body: String? = null                    // parte del cuerpo deducida de los huesos
     var ini: IniModel? = null                   // al mezclar: el .ini propio de esta seccion
     var bedrock: Pair<String, String>? = null   // al mezclar: archivo y geometria de origen
 }

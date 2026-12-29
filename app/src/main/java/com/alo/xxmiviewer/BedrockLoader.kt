@@ -17,10 +17,24 @@ object BedrockLoader {
 
     private fun vec(a: JSONArray?, def: Float = 0f) = FloatArray(3) { a?.optDouble(it, def.toDouble())?.toFloat() ?: def }
 
+    /** Geometrias de un archivo; las del formato antiguo se presentan como las nuevas. */
+    fun geometries(root: JSONObject): List<JSONObject> {
+        root.optJSONArray("minecraft:geometry")?.let { return it.objs() }
+        val out = ArrayList<JSONObject>()
+        for (key in root.keys()) {
+            if (!key.startsWith("geometry.")) continue
+            val old = root.optJSONObject(key) ?: continue
+            val bones = old.optJSONArray("bones") ?: continue
+            val desc = JSONObject().put("identifier", key.substringBefore(':'))
+                .put("texture_width", old.optInt("texturewidth", 64)).put("texture_height", old.optInt("textureheight", 64))
+            out.add(JSONObject().put("description", desc).put("bones", bones))
+        }
+        return out
+    }
+
     /** Identificadores de las geometrias de un archivo (lista vacia si no es un modelo Bedrock). */
     fun ids(ar: Archive, path: String): List<String> = try {
-        json(ar, path).optJSONArray("minecraft:geometry")?.objs()
-            ?.mapNotNull { it.optJSONObject("description")?.optString("identifier") } ?: emptyList()
+        geometries(json(ar, path)).mapNotNull { it.optJSONObject("description")?.optString("identifier") }
     } catch (_: Exception) {
         emptyList()
     }
@@ -125,7 +139,7 @@ object BedrockLoader {
 
     fun build(ar: Archive, path: String, id: String, progress: (String) -> Unit): CpuModel {
         progress("Leyendo modelo de Minecraft…")
-        val geo = json(ar, path).getJSONArray("minecraft:geometry").objs()
+        val geo = geometries(json(ar, path))
             .first { it.getJSONObject("description").optString("identifier") == id }
         val desc = geo.getJSONObject("description")
         val tw = desc.optDouble("texture_width", 64.0).toFloat()
@@ -218,7 +232,7 @@ object BedrockLoader {
             sections.add(
                 CpuSection(name, key, mesh.idx.toIntArray(),
                     listOf(CpuDraw("$si:$name:0", name, mesh.idx.size, 0, emptyList())),
-                    emptyList(), tex, alphaCut = true, pixel = true),
+                    emptyList(), tex, alphaCut = true, pixel = true).also { it.body = Mixer.guess(chain.map { b -> b.optString("name") }) },
             )
         }
         if (sections.isEmpty()) throw IllegalStateException("Esta geometría no tiene cubos ni mallas.")
